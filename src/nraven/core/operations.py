@@ -33,6 +33,7 @@ from .events import (
     EventType,
 )
 from .operation_store import SQLiteOperationStore
+from .pagination import SortOrder
 
 
 
@@ -394,8 +395,9 @@ class Operation:
         status: OperationStatus | str | None = None,
         limit: int = DEFAULT_OPERATION_PAGE_SIZE,
         after_task_id: UUID | str | None = None,
+        order: SortOrder = SortOrder.DESC,
     ) -> list[OperationTaskRecord]:
-        """List this operation's durable tasks in newest-first order."""
+        """List this operation's durable tasks by creation time and ID."""
         parsed_status = self._parse_status(status)
         parsed_cursor: UUID | None = None
         if after_task_id is not None:
@@ -416,6 +418,7 @@ class Operation:
             status=parsed_status.value if parsed_status is not None else None,
             after_task_id=str(parsed_cursor) if parsed_cursor is not None else None,
             limit=limit,
+            order=order,
         )
         return [OperationTaskRecord.model_validate(record) for record in records]
 
@@ -1542,8 +1545,9 @@ class OperationManager:
         status: OperationStatus | str | None = None,
         limit: int = DEFAULT_OPERATION_PAGE_SIZE,
         after_operation_id: UUID | str | None = None,
+        order: SortOrder = SortOrder.DESC,
     ) -> list[OperationRecord]:
-        """List durable operations newest first without replaying their events."""
+        """List durable operations by creation time and ID."""
         self._ensure_open()
         await self.start()
         parsed_status = self._parse_status(status)
@@ -1562,6 +1566,7 @@ class OperationManager:
                 str(parsed_cursor) if parsed_cursor is not None else None
             ),
             limit=limit,
+            order=order,
         )
         return [OperationRecord.model_validate(record) for record in records]
 
@@ -1571,6 +1576,7 @@ class OperationManager:
         *,
         limit: int = DEFAULT_OPERATION_PAGE_SIZE,
         after_task_id: UUID | str | None = None,
+        order: SortOrder = SortOrder.DESC,
     ) -> list[OperationTaskRecord]:
         """List failed tasks currently eligible for user-confirmed retry."""
         self._ensure_open()
@@ -1594,6 +1600,7 @@ class OperationManager:
                 after_task_id=cursor,
                 limit=limit,
                 retryable_candidates_only=True,
+                order=order,
             )
             if not records:
                 break

@@ -15,6 +15,7 @@ from fastapi.responses import StreamingResponse
 from ...core.errors import ErrorCode, RavenError
 from ...core.events import Event
 from ...core.operations import OperationStatus, OperationType
+from ...core.pagination import SortOrder
 from ...h_api.raven import Raven
 from ..dependencies import get_runtime_registry, lease_raven, resolve_user_id, submit_task
 from ..schemas import (
@@ -56,12 +57,14 @@ async def list_operations(
     ] = None,
     limit: Annotated[int | None, Query(ge=1)] = None,
     after_operation_id: UUID | None = None,
+    order: SortOrder = SortOrder.DESC,
 ) -> OperationPageResponse:
     page_size = _page_size(raven, limit)
     records = await raven.list_operations(
         status=operation_status,
         limit=page_size + 1,
         after_operation_id=after_operation_id,
+        order=order,
     )
     has_more = len(records) > page_size
     records = records[:page_size]
@@ -82,11 +85,13 @@ async def list_retryable_tasks(
     raven: Annotated[Raven, Depends(lease_raven)],
     limit: Annotated[int | None, Query(ge=1)] = None,
     after_task_id: UUID | None = None,
+    order: SortOrder = SortOrder.DESC,
 ) -> OperationTaskPageResponse:
     page_size = _page_size(raven, limit)
     records = await raven.list_retryable_tasks(
         limit=page_size + 1,
         after_task_id=after_task_id,
+        order=order,
     )
     has_more = len(records) > page_size
     records = records[:page_size]
@@ -123,6 +128,7 @@ async def list_operation_tasks(
     ] = None,
     limit: Annotated[int | None, Query(ge=1)] = None,
     after_task_id: UUID | None = None,
+    order: SortOrder = SortOrder.DESC,
 ) -> OperationTaskPageResponse:
     page_size = _page_size(raven, limit)
     records = await raven.list_operation_tasks(
@@ -130,6 +136,7 @@ async def list_operation_tasks(
         status=task_status,
         limit=page_size + 1,
         after_task_id=after_task_id,
+        order=order,
     )
     has_more = len(records) > page_size
     records = records[:page_size]

@@ -26,6 +26,7 @@ from ..core.operations import (
     OperationTaskRecord,
     OperationType,
 )
+from ..core.pagination import SortOrder
 from ..data_management.conversation_manager import Conversation
 from ..data_management.knowledge_base import KnowledgeBase
 from ..data_management.activity import ActivityKind
@@ -322,6 +323,7 @@ class Session:
         *,
         limit: int = 20,
         after_section_index: int = 0,
+        order: SortOrder = SortOrder.ASC,
         get_content: bool = False,
         operation: Operation | None = None,
     ) -> OperationTask:
@@ -332,6 +334,7 @@ class Session:
             raise RavenError(ErrorCode.INVALID_METADATA, "Invalid section cursor.")
         if type(get_content) is not bool:
             raise RavenError(ErrorCode.INVALID_METADATA, "get_content must be a boolean.")
+        order = SortOrder(order)
         knowledge_base = self._manual_knowledge_base()
 
         async def browse(_active: Operation) -> tuple[Any, dict[str, Any]]:
@@ -340,7 +343,7 @@ class Session:
             if file is None:
                 raise RavenError(ErrorCode.FILE_NOT_FOUND, f"File '{file_id}' does not exist in '{knowledge.name}'.")
             sections = await asyncio.to_thread(
-                knowledge.list_sections_page_by_file_id, file_id, limit, after_section_index,
+                knowledge.list_sections_page_by_file_id, file_id, limit, after_section_index, order=order,
             )
             reference = {
                 "knowledge_name": knowledge.name, "file_name": file["file_name"], "file_id": file_id,
@@ -349,6 +352,7 @@ class Session:
                 "file": reference,
                 "sections": [reference | {"section_id": item["section_id"]} for item in sections],
                 "after_section_index": after_section_index,
+                "order": order.value,
                 "limit": limit,
                 "get_content": get_content,
             }

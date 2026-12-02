@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict
 from ..core.async_utils import run_in_thread
 from ..core.config import SQLITE_MAX_INTEGER
 from ..core.errors import ErrorCode, RavenError
+from ..core.pagination import SortOrder
 
 
 ActivityKind = Literal[
@@ -82,12 +83,13 @@ class ActivityLog:
 
     async def list(
         self, *, after_sequence: int = 0, limit: int = 50, turn_id: UUID | None = None,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[Activity]:
         if type(after_sequence) is not int or not 0 <= after_sequence <= SQLITE_MAX_INTEGER:
             raise RavenError(ErrorCode.INVALID_METADATA, "Invalid activity cursor.")
         if type(limit) is not int or not 1 <= limit <= 200:
             raise RavenError(ErrorCode.INVALID_METADATA, "Activity limit must be between 1 and 200.")
-        return await run_in_thread(self._list, after_sequence, limit, turn_id=turn_id)
+        return await run_in_thread(self._list, after_sequence, limit, turn_id=turn_id, order=SortOrder(order))
 
     async def pending(self, limit: int) -> list[Activity]:
         return await run_in_thread(self._list, 0, limit, pending_only=True)
@@ -198,13 +200,15 @@ class ActivityLog:
     def _list(
         self, after_sequence: int, limit: int, *,
         turn_id: UUID | None = None, pending_only: bool = False,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[Activity]:
         if not self.path.is_file():
             return []
         with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
             if self._check_version(connection) == 0:
                 return []
-            conditions = ["sequence > ?"]
+            operator = order.after_operator if after_sequence else ">"
+            conditions = [f"sequence {operator} ?"]
             parameters: list[int | str] = [after_sequence]
             if pending_only:
                 conditions.append("turn_id IS NULL")
@@ -215,7 +219,7 @@ class ActivityLog:
             rows = connection.execute(
                 f"""
                 SELECT sequence, activity_id, operation_id, kind, started_at, recorded_at, details_json, turn_id
-                FROM activities WHERE {" AND ".join(conditions)} ORDER BY sequence LIMIT ?
+                FROM activities WHERE {" AND ".join(conditions)} ORDER BY sequence {order.name} LIMIT ?
                 """,
                 parameters,
             ).fetchall()

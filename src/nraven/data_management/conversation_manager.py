@@ -36,6 +36,7 @@ from ..core.config import (
 from ..core.errors import ErrorCode, RavenError, error_payload
 from ..core.events import Event, EventType
 from ..core.operations import Operation, OperationManager, OperationTask, OperationType
+from ..core.pagination import SortOrder
 from ..core.retrieval_scope import RetrievalScope
 from ..providers.model_identity import embedding_identity
 from .discovery import DiscoveryIssue
@@ -234,15 +235,19 @@ class _ConversationMessageStore:
         self,
         limit: int,
         after_message_id: int = 0,
+        *,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[dict[str, Any]]:
         """Read one canonical transcript page by durable message ID."""
+        order = SortOrder(order)
+        operator = order.after_operator if after_message_id else ">"
         with self._lock:
             rows = self._require_connection().execute(
-                """
+                f"""
                 SELECT message_id, turn_id, message_order, message_json
                 FROM messages
-                WHERE message_id > ?
-                ORDER BY message_id
+                WHERE message_id {operator} ?
+                ORDER BY message_id {order.name}
                 LIMIT ?
                 """,
                 (after_message_id, limit),
@@ -278,15 +283,19 @@ class _ConversationMessageStore:
         turn_id: str,
         limit: int,
         after_message_id: int = 0,
+        *,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[dict[str, Any]]:
         """Read one committed turn's transcript without loading other turns."""
+        order = SortOrder(order)
+        operator = order.after_operator if after_message_id else ">"
         with self._lock:
             rows = self._require_connection().execute(
-                """
+                f"""
                 SELECT message_id, turn_id, message_order, message_json
                 FROM messages
-                WHERE turn_id = ? AND message_id > ?
-                ORDER BY message_id
+                WHERE turn_id = ? AND message_id {operator} ?
+                ORDER BY message_id {order.name}
                 LIMIT ?
                 """,
                 (turn_id, after_message_id, limit),
@@ -580,15 +589,16 @@ class Conversation:
 
     async def list_activities(
         self, *, after_sequence: int = 0, limit: int = 50, turn_id: UUID | str | None = None,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[Activity]:
-        """Read one page of saved actions in commit order."""
+        """Read one page of saved actions by sequence."""
         normalized_turn = UUID(self._validate_turn_id(turn_id)) if turn_id is not None else None
 
         async def read() -> list[Activity]:
             async with self._lifecycle_lock:
                 await self._repair_activity_links()
                 return await self._activity_log.list(
-                    after_sequence=after_sequence, limit=limit, turn_id=normalized_turn,
+                    after_sequence=after_sequence, limit=limit, turn_id=normalized_turn, order=order,
                 )
 
         return await self._run_in_use(read)
@@ -1024,6 +1034,8 @@ class Conversation:
         self,
         limit: int,
         after_message_id: int = 0,
+        *,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[dict[str, Any]]:
         """Return a bounded page of canonical, uncompacted messages."""
         self._validate_message_cursor(after_message_id)
@@ -1032,6 +1044,7 @@ class Conversation:
                 self._message_store.list_messages_page,
                 limit,
                 after_message_id,
+                order=order,
             )
         )
 
@@ -1065,6 +1078,8 @@ class Conversation:
         turn_id: UUID | str,
         limit: int,
         after_message_id: int = 0,
+        *,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[dict[str, Any]]:
         """Return a bounded page after checking that the turn exists."""
         self._validate_message_cursor(after_message_id)
@@ -1082,6 +1097,7 @@ class Conversation:
                 normalized,
                 limit,
                 after_message_id,
+                order=order,
             )
 
         return await self._run_in_use(load_page)
@@ -2496,13 +2512,15 @@ class ConversationManager:
         self,
         limit: int,
         after_conversation_id: str | None = None,
+        *,
+        order: SortOrder = SortOrder.DESC,
     ) -> list[dict[str, Any]]:
-        """Return newest-first metadata with a stable conversation cursor."""
+        """Return ordered metadata with a stable conversation cursor."""
         self._ensure_started()
         records = sorted(
             (conversation.to_dict() for conversation in self._conversations.values()),
             key=lambda item: (item["created_at"], item["conversation_id"]),
-            reverse=True,
+            reverse=SortOrder(order) is SortOrder.DESC,
         )
         start = 0
         if after_conversation_id is not None:

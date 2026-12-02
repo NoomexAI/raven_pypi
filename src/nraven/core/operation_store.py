@@ -14,6 +14,7 @@ from typing import Any, BinaryIO
 
 from .errors import ErrorCode, RavenError
 from .events import Event, EventType
+from .pagination import SortOrder
 
 
 _OPERATION_STATUS_BY_EVENT = {
@@ -177,7 +178,9 @@ class SQLiteOperationStore:
         status: str | None,
         after_operation_id: str | None,
         limit: int,
+        order: SortOrder = SortOrder.DESC,
     ) -> list[dict[str, Any]]:
+        order = SortOrder(order)
         await self.start()
         async with self._lock:
             try:
@@ -186,6 +189,7 @@ class SQLiteOperationStore:
                     status,
                     after_operation_id,
                     limit,
+                    order,
                 )
             except Exception as exc:
                 raise self._database_error("Operations could not be listed.") from exc
@@ -258,7 +262,9 @@ class SQLiteOperationStore:
         after_task_id: str | None,
         limit: int,
         retryable_candidates_only: bool = False,
+        order: SortOrder = SortOrder.DESC,
     ) -> list[dict[str, Any]]:
+        order = SortOrder(order)
         await self.start()
         async with self._lock:
             try:
@@ -269,6 +275,7 @@ class SQLiteOperationStore:
                     after_task_id,
                     limit,
                     retryable_candidates_only,
+                    order,
                 )
             except Exception as exc:
                 raise self._database_error("Operation tasks could not be listed.") from exc
@@ -986,6 +993,7 @@ class SQLiteOperationStore:
         status: str | None,
         after_operation_id: str | None,
         limit: int,
+        order: SortOrder,
     ) -> list[sqlite3.Row]:
         connection = self._require_connection()
         conditions: list[str] = []
@@ -1005,16 +1013,9 @@ class SQLiteOperationStore:
             if cursor is None:
                 return []
             conditions.append(
-                "(operations.created_at < ? OR "
-                "(operations.created_at = ? AND operations.operation_id < ?))"
+                f"(operations.created_at, operations.operation_id) {order.after_operator} (?, ?)"
             )
-            parameters.extend(
-                [
-                    cursor["created_at"],
-                    cursor["created_at"],
-                    cursor["operation_id"],
-                ]
-            )
+            parameters.extend((cursor["created_at"], cursor["operation_id"]))
 
         where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         parameters.append(limit)
@@ -1040,7 +1041,7 @@ class SQLiteOperationStore:
              AND final_event.event_id = operations.last_event_id
              AND final_event.is_final = 1
             {where}
-            ORDER BY operations.created_at DESC, operations.operation_id DESC
+            ORDER BY operations.created_at {order.name}, operations.operation_id {order.name}
             LIMIT ?
             """,
             parameters,
@@ -1109,6 +1110,7 @@ class SQLiteOperationStore:
         after_task_id: str | None,
         limit: int,
         retryable_candidates_only: bool,
+        order: SortOrder,
     ) -> list[sqlite3.Row]:
         connection = self._require_connection()
         conditions: list[str] = []
@@ -1141,16 +1143,9 @@ class SQLiteOperationStore:
             if cursor is None:
                 return []
             conditions.append(
-                "(tasks.created_at < ? OR "
-                "(tasks.created_at = ? AND tasks.task_id < ?))"
+                f"(tasks.created_at, tasks.task_id) {order.after_operator} (?, ?)"
             )
-            parameters.extend(
-                [
-                    cursor["created_at"],
-                    cursor["created_at"],
-                    cursor["task_id"],
-                ]
-            )
+            parameters.extend((cursor["created_at"], cursor["task_id"]))
 
         where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         parameters.append(limit)
@@ -1173,7 +1168,7 @@ class SQLiteOperationStore:
                 tasks.error_json
             FROM tasks
             {where}
-            ORDER BY tasks.created_at DESC, tasks.task_id DESC
+            ORDER BY tasks.created_at {order.name}, tasks.task_id {order.name}
             LIMIT ?
             """,
             parameters,

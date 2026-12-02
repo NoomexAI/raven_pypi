@@ -28,6 +28,7 @@ from ..core.config import DEFAULT_OPEN_KNOWLEDGE_LIMIT, PathConfig
 from ..core.errors import ErrorCode, RavenError, error_payload
 from ..core.events import Event, EventType
 from ..core.operations import Operation, OperationManager, OperationTask, OperationType
+from ..core.pagination import SortOrder
 from ..core.retrieval_scope import RetrievalScope, RetrievalSelection
 from ..providers.model_identity import embedding_identity
 from .discovery import DiscoveryIssue
@@ -220,8 +221,10 @@ class _KnowledgeFileStore:
         self,
         limit: int,
         after_file_id: str | None = None,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[dict[str, Any]]:
-        """Read one bounded file page in stable insertion order."""
+        """Read one bounded file page by insertion order."""
+        order = SortOrder(order)
         with self._lock:
             connection = self._require_connection()
             cursor_rowid = 0
@@ -236,17 +239,18 @@ class _KnowledgeFileStore:
                         f"File cursor '{after_file_id}' does not exist.",
                     )
                 cursor_rowid = int(cursor["rowid"])
+            operator = order.after_operator if after_file_id is not None else ">"
             rows = connection.execute(
-                """
+                f"""
                 SELECT f.file_id, f.file_name, f.section_count, f.chunk_count,
                        f.ingested_at, f.navigation_type
                 FROM files AS f
-                WHERE f.rowid > ?
+                WHERE f.rowid {operator} ?
                   AND NOT EXISTS (
                       SELECT 1 FROM pending_file_deletions AS p
                       WHERE p.file_id = f.file_id
                   )
-                ORDER BY f.rowid
+                ORDER BY f.rowid {order.name}
                 LIMIT ?
                 """,
                 (cursor_rowid, limit),
@@ -303,33 +307,37 @@ class _KnowledgeFileStore:
         file_name: str,
         limit: int,
         after_section_index: int = 0,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[dict[str, Any]]:
-        """Read one bounded section page in document order."""
-        return self._list_sections_page("f.file_name", file_name, limit, after_section_index)
+        """Read one bounded section page by section index."""
+        return self._list_sections_page("f.file_name", file_name, limit, after_section_index, order)
 
 
     def list_sections_page_by_file_id(
         self, file_id: str, limit: int, after_section_index: int = 0,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[dict[str, Any]]:
-        return self._list_sections_page("f.file_id", file_id, limit, after_section_index)
+        return self._list_sections_page("f.file_id", file_id, limit, after_section_index, order)
 
 
     def _list_sections_page(
         self, column: Literal["f.file_name", "f.file_id"], value: str,
-        limit: int, after_section_index: int,
+        limit: int, after_section_index: int, order: SortOrder,
     ) -> list[dict[str, Any]]:
+        order = SortOrder(order)
+        operator = order.after_operator if after_section_index else ">"
         with self._lock:
             rows = self._require_connection().execute(
                 f"""
                 SELECT s.*, f.file_name
                 FROM sections AS s
                 JOIN files AS f ON f.file_id = s.file_id
-                WHERE {column} = ? AND s.section_index > ?
+                WHERE {column} = ? AND s.section_index {operator} ?
                   AND NOT EXISTS (
                       SELECT 1 FROM pending_file_deletions AS p
                       WHERE p.file_id = f.file_id
                   )
-                ORDER BY s.section_index
+                ORDER BY s.section_index {order.name}
                 LIMIT ?
                 """,
                 (value, after_section_index, limit),
@@ -892,8 +900,10 @@ class Knowledge:
         self,
         limit: int,
         after_file_id: str | None = None,
+        *,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[dict[str, Any]]:
-        return self._read_file_store("list_files_page", limit, after_file_id)
+        return self._read_file_store("list_files_page", limit, after_file_id, order)
 
 
     def list_sections(self, file_name: str) -> list[dict[str, Any]]:
@@ -915,12 +925,15 @@ class Knowledge:
         file_name: str,
         limit: int,
         after_section_index: int = 0,
+        *,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[dict[str, Any]]:
         return self._read_file_store(
             "list_sections_page",
             file_name,
             limit,
             after_section_index,
+            order,
         )
 
 
@@ -930,10 +943,12 @@ class Knowledge:
 
     def list_sections_page_by_file_id(
         self, file_id: str, limit: int, after_section_index: int = 0,
+        *,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[dict[str, Any]]:
         """Read a bounded section page for a stable file ID."""
         return self._read_file_store(
-            "list_sections_page_by_file_id", file_id, limit, after_section_index,
+            "list_sections_page_by_file_id", file_id, limit, after_section_index, order,
         )
 
 
@@ -2405,17 +2420,19 @@ class KnowledgeBase:
         self,
         limit: int,
         after_name: str | None = None,
+        *,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[dict[str, Any]]:
         """Count only knowledges selected for a bounded name-ordered page."""
         self._ensure_started()
-        names = sorted(self._knowledges)
+        names = sorted(self._knowledges, reverse=SortOrder(order) is SortOrder.DESC)
         if after_name is not None:
             if after_name not in self._knowledges:
                 raise RavenError(
                     ErrorCode.KNOWLEDGE_NOT_FOUND,
                     f"Knowledge cursor '{after_name}' does not exist.",
                 )
-            names = [name for name in names if name > after_name]
+            names = names[names.index(after_name) + 1:]
         selected = names[:limit]
         return [
             {

@@ -3117,6 +3117,24 @@ path values; replace them with IDs returned by your server. Requests without
 `-d` or `-F` have no body. JSON bodies use `Content-Type: application/json`.
 Do not pass the process-wide launch token directly to an untrusted browser.
 
+Paginated lists accept `order=asc` or `order=desc` with `limit`. Messages,
+activities, and document sections default to ascending ID or index. Files
+default to insertion order, and knowledges default to alphabetical order.
+Conversations, operations, and tasks default to newest first by creation time.
+
+For a chat panel, request `/api/v1/conversations/{id}/messages?order=desc&limit=30`
+to load recent messages first. Pass the response's `next_cursor` as
+`after_message_id` to load older messages. For activity history, use
+`/api/v1/conversations/{id}/activities?order=desc&limit=30` and pass its
+`next_cursor` as `after_sequence`. Keep the same order and filters on each
+request. A null `next_cursor` marks the last page. Omit the cursor for the
+first page. For numeric cursors, zero also starts at the first page.
+
+In Python, import `SortOrder` from `nraven` and pass `order=SortOrder.DESC`
+to a paginated method such as `Raven.get_conversation_messages_page()` or
+`Raven.list_activities()`. To continue, use the last returned record's ID
+or sequence as the corresponding cursor.
+
 Each response example below identifies its HTTP status and useful fields.
 `202 Accepted` commands return an operation reference, not the finished task
 result. Most `202` commands use this complete body:
@@ -3233,7 +3251,7 @@ Non-null cursors belong in the next request's matching `after_*` parameter.
 | `curl -i -X POST -H "Authorization: Bearer $RAVEN_TOKEN" -F 'file=@system-design.pdf;type=application/pdf' "$RAVEN_URL/api/v1/knowledges/engineering/files"` | `202` operation reference | Browser-safe upload. The required multipart field is **`file`**; do not manually set a boundary. |
 | `curl -i -X POST -H "Authorization: Bearer $RAVEN_TOKEN" -H 'Content-Type: application/json' -d '{"source_path":"/srv/raven-imports/system-design.pdf"}' "$RAVEN_URL/api/v1/knowledges/engineering/ingest-path"` | `202` operation reference | Trusted server-local path only; disabled by default and limited to allowed roots. No upload bytes in this request. |
 | `curl -i -X DELETE -H "Authorization: Bearer $RAVEN_TOKEN" "$RAVEN_URL/api/v1/knowledges/engineering/files/a83fd91c20b4"` | `202` operation reference | Delete by **file ID**, not filename. |
-| `curl -i -H "Authorization: Bearer $RAVEN_TOKEN" "$RAVEN_URL/api/v1/knowledges/engineering/files/system-design.pdf/sections?limit=10&after_section_index=0"` | `200 {"items":[],"next_cursor":null}` if none | Sections in increasing index order. Use returned numeric cursor in `after_section_index`. |
+| `curl -i -H "Authorization: Bearer $RAVEN_TOKEN" "$RAVEN_URL/api/v1/knowledges/engineering/files/system-design.pdf/sections?limit=10&after_section_index=0"` | `200 {"items":[],"next_cursor":null}` if none | Sections default to increasing index order. Use the returned cursor in `after_section_index`. |
 | `curl -i -H "Authorization: Bearer $RAVEN_TOKEN" "$RAVEN_URL/api/v1/knowledges/engineering/files/system-design.pdf/sections/a83fd91c20b4-3"` | `200` full section with `section_id`, `file_id`, `file_name`, `section_index`, `raw_content`, `summary`, `keywords`, `conditions`, `definitions`, `source_element_ids`, and `source_range` | Inspect exact text and provenance; wrong file/section pairing gives `404`. |
 | `curl -i -H "Authorization: Bearer $RAVEN_TOKEN" "$RAVEN_URL/api/v1/knowledges/engineering/stats"` | `200 {"vector_count":42,"file_count":1}` | Count stored files and vector points. |
 

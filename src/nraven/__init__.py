@@ -15,6 +15,7 @@ from .core.operations import (
     OperationType,
     RetryPolicy,
 )
+from .core.pagination import SortOrder
 from .core.retrieval_scope import RetrievalScope, RetrievalSelection
 from .data_management.conversation_manager import Conversation, ConversationManager
 from .data_management.discovery import DiscoveryIssue
@@ -93,6 +94,7 @@ __all__ = [
     "SemanticUnit",
     "Session",
     "SessionRun",
+    "SortOrder",
     "SystemConfig",
     "VectorConditionedRetrievalPipeline",
 ]

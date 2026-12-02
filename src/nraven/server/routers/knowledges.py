@@ -8,7 +8,9 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, status
 
+from ...core.config import SQLITE_MAX_INTEGER
 from ...core.errors import ErrorCode, RavenError
+from ...core.pagination import SortOrder
 from ...core.upload_retention import (
     bind_upload_operation,
     create_upload_source,
@@ -56,11 +58,13 @@ async def list_knowledges(
     raven: Annotated[Raven, Depends(lease_raven)],
     limit: Annotated[int | None, Query(ge=1)] = None,
     after_name: str | None = None,
+    order: SortOrder = SortOrder.ASC,
 ) -> KnowledgePageResponse:
     page_size = _page_size(raven, limit)
     records = await raven.list_knowledges_page(
         limit=page_size + 1,
         after_name=after_name,
+        order=order,
     )
     has_more = len(records) > page_size
     selected = records[:page_size]
@@ -142,12 +146,14 @@ async def list_files(
     raven: Annotated[Raven, Depends(lease_raven)],
     limit: Annotated[int | None, Query(ge=1)] = None,
     after_file_id: str | None = None,
+    order: SortOrder = SortOrder.ASC,
 ) -> KnowledgeFilePageResponse:
     page_size = _page_size(raven, limit)
     records = await raven.list_knowledge_files_page(
         name,
         limit=page_size + 1,
         after_file_id=after_file_id,
+        order=order,
     )
     has_more = len(records) > page_size
     selected = records[:page_size]
@@ -302,7 +308,8 @@ async def list_sections(
     file_name: str,
     raven: Annotated[Raven, Depends(lease_raven)],
     limit: Annotated[int | None, Query(ge=1)] = None,
-    after_section_index: Annotated[int, Query(ge=0)] = 0,
+    after_section_index: Annotated[int, Query(ge=0, le=SQLITE_MAX_INTEGER)] = 0,
+    order: SortOrder = SortOrder.ASC,
 ) -> KnowledgeSectionsResponse:
     page_size = _page_size(raven, limit)
     sections = await raven.list_file_sections_page(
@@ -310,6 +317,7 @@ async def list_sections(
         file_name,
         limit=page_size + 1,
         after_section_index=after_section_index,
+        order=order,
     )
     has_more = len(sections) > page_size
     selected = sections[:page_size]

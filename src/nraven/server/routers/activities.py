@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 
 from ...core.config import SQLITE_MAX_INTEGER
 from ...core.operations import OperationTask
+from ...core.pagination import SortOrder
 from ...h_api.raven import Raven
 from ...session.session import Session
 from ..dependencies import lease_raven, submit_task
@@ -47,12 +48,13 @@ async def list_activity(
     conversation_id: str,
     raven: RavenLease,
     after_sequence: Annotated[int, Query(ge=0, le=SQLITE_MAX_INTEGER)] = 0,
+    order: SortOrder = SortOrder.ASC,
     limit: Annotated[int, Query(ge=1, le=199)] = 50,
     turn_id: UUID | None = None,
 ) -> ActivityPageResponse:
     """Read recorded actions, optionally limited to one committed turn."""
     records = await raven.list_activities(
-        conversation_id, after_sequence=after_sequence, limit=limit + 1, turn_id=turn_id,
+        conversation_id, after_sequence=after_sequence, limit=limit + 1, turn_id=turn_id, order=order,
     )
     items = records[:limit]
     return ActivityPageResponse(
@@ -103,6 +105,7 @@ async def list_sections(
     request: Request,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
     after_section_index: Annotated[int, Query(ge=0, le=SQLITE_MAX_INTEGER)] = 0,
+    order: SortOrder = SortOrder.ASC,
     get_content: bool = False,
 ) -> OperationTaskReference:
     """List and record one page of sections, optionally with content."""
@@ -110,7 +113,7 @@ async def list_sections(
         request, raven, conversation_id,
         lambda session: session.list_sections(
             knowledge_name, file_id, limit=limit,
-            after_section_index=after_section_index, get_content=get_content,
+            after_section_index=after_section_index, get_content=get_content, order=order,
         ),
     )
 

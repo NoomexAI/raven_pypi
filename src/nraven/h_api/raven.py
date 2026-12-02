@@ -36,6 +36,7 @@ from ..core.operations import (
     OperationWorker,
     TaskWorker,
 )
+from ..core.pagination import SortOrder
 from ..core.retrieval_scope import RetrievalScope
 from ..core.upload_retention import check_upload_retry
 from ..data_management.activity import Activity
@@ -334,11 +335,13 @@ class Raven:
         status: OperationStatus | str | None = None,
         limit: int | None = None,
         after_operation_id: UUID | str | None = None,
+        order: SortOrder = SortOrder.DESC,
     ) -> list[OperationRecord]:
         return await self.operation_manager.list_operations(
             status=status,
             limit=self.system_config.operation_page_size if limit is None else limit,
             after_operation_id=after_operation_id,
+            order=order,
         )
 
 
@@ -349,12 +352,14 @@ class Raven:
         status: OperationStatus | str | None = None,
         limit: int | None = None,
         after_task_id: UUID | str | None = None,
+        order: SortOrder = SortOrder.DESC,
     ) -> list[OperationTaskRecord]:
         operation = await self.operation_manager.get(operation_id)
         return await operation.list_tasks(
             status=status,
             limit=self.system_config.operation_page_size if limit is None else limit,
             after_task_id=after_task_id,
+            order=order,
         )
 
 
@@ -363,10 +368,12 @@ class Raven:
         *,
         limit: int | None = None,
         after_task_id: UUID | str | None = None,
+        order: SortOrder = SortOrder.DESC,
     ) -> list[OperationTaskRecord]:
         return await self.operation_manager.list_retryable_tasks(
             limit=self.system_config.operation_page_size if limit is None else limit,
             after_task_id=after_task_id,
+            order=order,
         )
 
 
@@ -1091,8 +1098,9 @@ class Raven:
         *,
         limit: int,
         after_name: str | None = None,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[dict[str, Any]]:
-        return await self.knowledge_base.list_page(limit, after_name)
+        return await self.knowledge_base.list_page(limit, after_name, order=order)
 
 
     async def update_knowledge(
@@ -1120,12 +1128,14 @@ class Raven:
         *,
         limit: int,
         after_file_id: str | None = None,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[dict[str, Any]]:
         knowledge = self.knowledge_base.get(knowledge_name)
         return await asyncio.to_thread(
             knowledge.list_files_page,
             limit,
             after_file_id,
+            order=order,
         )
 
 
@@ -1154,6 +1164,7 @@ class Raven:
         *,
         limit: int,
         after_section_index: int = 0,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[dict[str, Any]]:
         knowledge = self.knowledge_base.get(knowledge_name)
         sections = await asyncio.to_thread(
@@ -1161,6 +1172,7 @@ class Raven:
             file_name,
             limit,
             after_section_index,
+            order=order,
         )
         if not sections and not await asyncio.to_thread(
             knowledge.file_exists,
@@ -1532,8 +1544,9 @@ class Raven:
         *,
         limit: int,
         after_conversation_id: str | None = None,
+        order: SortOrder = SortOrder.DESC,
     ) -> list[dict[str, Any]]:
-        return self.conversation_manager.list_page(limit, after_conversation_id)
+        return self.conversation_manager.list_page(limit, after_conversation_id, order=order)
 
 
     async def get_conversation_messages(
@@ -1550,9 +1563,10 @@ class Raven:
         *,
         limit: int,
         after_message_id: int = 0,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[dict[str, Any]]:
         conversation = self.conversation_manager.get(conversation_id)
-        return await conversation.get_messages_page(limit, after_message_id)
+        return await conversation.get_messages_page(limit, after_message_id, order=order)
 
 
     async def get_conversation_turn(
@@ -1576,12 +1590,13 @@ class Raven:
         turn_id: UUID | str | None = None,
         *,
         after_sequence: int = 0,
+        order: SortOrder = SortOrder.ASC,
         limit: int = 50,
     ) -> list[Activity]:
         """Read a page of conversation activities, optionally filtered by turn."""
         conversation = self.get_conversation(conversation_id)
         return await conversation.list_activities(
-            turn_id=turn_id, after_sequence=after_sequence, limit=limit,
+            turn_id=turn_id, after_sequence=after_sequence, limit=limit, order=order,
         )
 
 
@@ -1601,12 +1616,14 @@ class Raven:
         *,
         limit: int,
         after_message_id: int = 0,
+        order: SortOrder = SortOrder.ASC,
     ) -> list[dict[str, Any]]:
         conversation = self.conversation_manager.get(conversation_id)
         return await conversation.get_turn_messages_page(
             turn_id,
             limit,
             after_message_id,
+            order=order,
         )
 
 

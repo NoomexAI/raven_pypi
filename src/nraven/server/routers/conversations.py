@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 
 from ...core.config import SQLITE_MAX_INTEGER
 from ...core.errors import ErrorCode, RavenError
+from ...core.pagination import SortOrder
 from ...core.retrieval_scope import RetrievalScope
 from ...h_api.raven import Raven
 from ..dependencies import lease_raven, submit_task
@@ -50,11 +51,13 @@ async def list_conversations(
     raven: Annotated[Raven, Depends(lease_raven)],
     limit: Annotated[int | None, Query(ge=1)] = None,
     after_conversation_id: str | None = None,
+    order: SortOrder = SortOrder.DESC,
 ) -> ConversationPageResponse:
     page_size = _page_size(raven, limit)
     records = raven.list_conversations_page(
         limit=page_size + 1,
         after_conversation_id=after_conversation_id,
+        order=order,
     )
     has_more = len(records) > page_size
     selected = records[:page_size]
@@ -190,12 +193,14 @@ async def get_messages(
     raven: Annotated[Raven, Depends(lease_raven)],
     limit: Annotated[int | None, Query(ge=1)] = None,
     after_message_id: Annotated[int, Query(ge=0, le=SQLITE_MAX_INTEGER)] = 0,
+    order: SortOrder = SortOrder.ASC,
 ) -> ConversationMessagePageResponse:
     page_size = _page_size(raven, limit)
     records = await raven.get_conversation_messages_page(
         conversation_id,
         limit=page_size + 1,
         after_message_id=after_message_id,
+        order=order,
     )
     return _message_page(records, page_size)
 
@@ -225,6 +230,7 @@ async def get_turn_messages(
     raven: Annotated[Raven, Depends(lease_raven)],
     limit: Annotated[int | None, Query(ge=1)] = None,
     after_message_id: Annotated[int, Query(ge=0, le=SQLITE_MAX_INTEGER)] = 0,
+    order: SortOrder = SortOrder.ASC,
 ) -> ConversationMessagePageResponse:
     page_size = _page_size(raven, limit)
     records = await raven.get_conversation_turn_messages_page(
@@ -232,6 +238,7 @@ async def get_turn_messages(
         turn_id,
         limit=page_size + 1,
         after_message_id=after_message_id,
+        order=order,
     )
     return _message_page(records, page_size)
 

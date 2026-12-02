@@ -19,6 +19,7 @@ from .operations import (
     OperationType,
     RetryPolicy,
 )
+from .pagination import SortOrder
 from .retrieval_scope import RetrievalScope, RetrievalSelection
 
 __all__ = [
@@ -36,6 +37,7 @@ __all__ = [
     "RetrievalSelection",
     "RetryPolicy",
     "RuntimeConfig",
+    "SortOrder",
     "SystemConfig",
     "load_system_config",
     "resolve_raven_home",
