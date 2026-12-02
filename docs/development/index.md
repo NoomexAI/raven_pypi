@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Development notes
-description: "What changed from RAVEN v0.2.0 to v0.2.3, current operating boundaries, and proposed directions for v0.3.0."
+description: "What changed from RAVEN v0.2.0 to v0.2.4, current operating boundaries, and proposed directions for v0.3.0."
 ---
 
 # Development notes
@@ -17,13 +17,14 @@ considered next. **The scope and timing of the v0.3.0 proposals are open.** The
 other pages cover the implemented backend and identify the version used in
 their examples.
 
-## 1. Current release: v0.2.3
+## 1. Current release: v0.2.4
 
-RAVEN v0.2.3 retains the document-first workflow introduced in v0.2.1.
+RAVEN v0.2.4 retains the document-first workflow introduced in v0.2.1.
 Applications can browse documents, retrieve sections, and reconstruct sources
 directly. A session can record those actions so an agent can continue the same
-investigation in a later turn. v0.2.3 adds a choice of sort order to paginated
-lists, so applications can load the newest messages and activities first.
+investigation in a later turn. v0.2.4 orders the conversation list by the last
+edit so an application can bring a conversation to the top when a user
+returns to it.
 
 | Area | Implemented behavior |
 | --- | --- |
@@ -43,26 +44,28 @@ completed the turn-specific lookup when the question asked about both the
 earlier exchange and the actions. The model's choice of tools can still vary
 with the way the question is phrased.
 
-v0.2.3 uses the same storage schemas as v0.2.2. For a v0.2.0 upgrade, back up
-the old home and create new conversations using v0.2.3 because the conversation
-metadata schema changed in v0.2.1. The upgrade notes cover the retrieval and
-conversation API changes. [README and upgrade notes]({{ site.repository_url }}/blob/main/README.md#upgrading-to-v022)
+**Conversation metadata compatibility.** v0.2.4 requires schema version 3
+in each conversation's `metadata.json`. Discovery reports older versions,
+including those written by v0.2.3, as `unsupported_metadata_version` and leaves
+the files on disk. Back up existing conversation data before upgrading and
+create new conversations in v0.2.4. The README describes the metadata format
+and the earlier API changes from v0.2.0. [Conversation metadata and API]({{ site.repository_url }}/blob/main/README.md#conversation-api-reference) · [Earlier upgrade notes]({{ site.repository_url }}/blob/main/README.md#upgrading-to-v022)
 
 The terminal and MCP walkthroughs use v0.2.0. Follow their pinned dependencies
 to run those examples. [In Action]({{ '/demo/' | relative_url }}) · [Integration guides]({{ '/integration_guides/' | relative_url }})
 
-## 2. What changed from v0.2.0 to v0.2.3
+## 2. What changed from v0.2.0 to v0.2.4
 
 In v0.2.0, the agent turn was the main workflow for investigating documents.
 Python callers could already retrieve and reconstruct sources directly, while
-the HTTP API offered reconstruction from a saved turn. In v0.2.3, an
+the HTTP API offered reconstruction from a saved turn. In v0.2.4, an
 application can start with a document selection, let the user investigate it
 directly, and bring an agent into the same investigation later.
 
 ### 2.1 Select the documents to search
 
 In v0.2.0, a conversation was either local to one knowledge or global. RAVEN
-v0.2.3 uses `RetrievalScope` to represent that selection. A scope can include
+v0.2.4 uses `RetrievalScope` to represent that selection. A scope can include
 two files from one knowledge, a third file from another, and a whole knowledge
 for background material. A conversation saves that selection at creation.
 
@@ -84,7 +87,7 @@ of returned sections.
 
 ### 2.3 Carry manual work into the conversation
 
-In v0.2.3, a session can record completed actions such as opening a section,
+In v0.2.4, a session can record completed actions such as opening a section,
 running a search, or reconstructing a file. When the user starts an agent
 turn, RAVEN includes a bounded batch of pending actions and links those entries
 to the turn when it commits. An application can also run standalone searches
@@ -97,7 +100,7 @@ every section the user inspected.
 
 ### 2.4 Look up recorded actions after compaction
 
-In v0.2.0, semantic recall returned relevant messages. In v0.2.3, `search_memory`
+In v0.2.0, semantic recall returned relevant messages. In v0.2.4, `search_memory`
 groups those messages by turn ID. A match with linked actions includes an
 `activity_action` hint that tells the agent how to look them up. The agent can
 fetch a page for that turn or browse the conversation's activity history.
@@ -134,8 +137,8 @@ uploaded file in the knowledge after ingestion.
 
 ### 2.7 Load the newest messages and activities first
 
-In v0.2.0, message history paged from older entries toward newer ones. In
-v0.2.3, a chat panel can request
+In v0.2.0, message history paged from older entries toward newer ones.
+Since v0.2.3, a chat panel can request
 `GET /api/v1/conversations/{id}/messages?order=desc&limit=30` to show recent
 messages as soon as it opens. When the user scrolls back, pass the response's
 `next_cursor` as `after_message_id` to fetch the next batch of older messages.
@@ -146,8 +149,21 @@ pages. A null `next_cursor` means there are no more records in that direction.
 
 The `order` parameter also applies to paginated conversations, knowledges,
 files, sections, operations, and tasks. HTTP callers use `asc` or `desc`, and
-Python callers use `SortOrder.ASC` or `SortOrder.DESC` from `nraven`. Each
-list keeps its existing default when callers omit `order`.
+Python callers use `SortOrder.ASC` or `SortOrder.DESC` from `nraven`.
+
+### 2.8 Sort conversations by their last edit
+
+v0.2.4 orders conversations by `last_edited`, most recent first. New
+conversations start with `last_edited` equal to `created_at`. The application
+decides which actions should affect the list order. Call
+`Raven.mark_conversation_edited(conversation_id)` in Python or send an empty
+`PATCH /api/v1/conversations/{conversation_id}/mark-edited` request. RAVEN
+records the current UTC time. The HTTP endpoint returns updated metadata.
+
+Use `order=asc` to list the least recently edited conversations first. Within
+either direction, the conversation ID breaks timestamp ties and remains the
+pagination cursor. Refresh from the first page after marking a conversation
+edited to pick up its new position.
 
 ## 3. Known limitations and operating boundaries
 
@@ -232,7 +248,7 @@ then select relevant sections before reading their contents. The motivation
 is to give the model an explicit exploration process without filling its
 context with large lists or complete source sections at every step.
 
-Navigation tools already exist in v0.2.3. What changes in this proposal is
+Navigation tools already exist in v0.2.4. What changes in this proposal is
 their role and efficiency: they would become the main investigation path,
 with bounded results and query-dependent relevance information at each level.
 The current agent guidance instead treats navigation as support for retrieval
@@ -258,7 +274,7 @@ impractical. Its role would be to enforce defined sequencing rules. Such
 structural checks are different from judging whether a chain is relevant or
 whether its eventual answer is correct.
 
-The v0.2.3 harness uses scope filtering, tool validation, corrective tool
+The v0.2.4 harness uses scope filtering, tool validation, corrective tool
 results, and prompt guidance. The proposed reviewer would add a separate check
 of the model's selected tool chain.
 

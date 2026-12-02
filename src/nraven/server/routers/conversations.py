@@ -163,6 +163,21 @@ async def set_conversation_pinned(
     return ConversationResponse.model_validate(conversation.to_dict())
 
 
+@router.patch(
+    "/{conversation_id}/mark-edited",
+    response_model=ConversationResponse,
+    responses=_ERROR_RESPONSES,
+)
+async def mark_conversation_edited(
+    conversation_id: str,
+    raven: Annotated[Raven, Depends(lease_raven)],
+) -> ConversationResponse:
+    """Record the current UTC time as the conversation's last edit."""
+    task = await raven.mark_conversation_edited(conversation_id)
+    conversation = await task.result()
+    return ConversationResponse.model_validate(conversation.to_dict())
+
+
 @router.delete(
     "/{conversation_id}",
     response_model=OperationTaskReference,

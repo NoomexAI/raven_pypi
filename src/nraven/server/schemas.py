@@ -542,12 +542,13 @@ class ConversationResponse(BaseModel):
     is_titled: bool
     pinned: bool
     created_at: datetime
+    last_edited: datetime
 
 
 
 
 class ConversationPageResponse(BaseModel):
-    """Newest-first page of conversation metadata."""
+    """Conversation metadata page ordered by last edit."""
 
     model_config = ConfigDict(extra="forbid")
 

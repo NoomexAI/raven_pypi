@@ -1924,12 +1924,13 @@ conversation = await create_task.result()
 saved_scope = conversation.scope.model_dump(mode="json", exclude_none=True)
 ```
 
-Conversation metadata stores `scope` alongside the conversation ID and
-display fields.
+Conversation metadata stores `scope`, the conversation ID, display fields,
+and timestamps. Schema version 3 requires `last_edited`. Conversation
+discovery reports older versions as `unsupported_metadata_version`.
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "conversation_id": "c36c45ac5575",
   "scope": {
     "selections": [
@@ -1939,7 +1940,8 @@ display fields.
   "title": "New Conversation",
   "is_titled": false,
   "pinned": false,
-  "created_at": "2026-09-20T11:00:00+00:00"
+  "created_at": "2026-09-20T11:00:00+00:00",
+  "last_edited": "2026-09-20T11:00:00+00:00"
 }
 ```
 
@@ -1948,6 +1950,14 @@ include newly ingested files. Create a new conversation to use a different
 selection. Navigation, explicit source inspection, and reconstruction can
 access the user's whole knowledge base.
 
+`last_edited` starts at `created_at`. Call `Raven.mark_conversation_edited()`
+when your application decides an edit should affect list order. RAVEN records
+the current UTC time when the task runs. Title changes, pinning, and turns
+leave the timestamp for the application to manage. Conversation lists sort by
+`last_edited`, with the most recent first and conversation ID breaking ties.
+If your application marks a conversation as edited while displaying paginated
+results, refresh from the first page to reflect the new order.
+
 ### Conversation API reference
 
 | Method | Inputs | Return/result | Notes |
@@ -1955,11 +1965,12 @@ access the user's whole knowledge base.
 | `create_conversation(scope=None)` | Optional `RetrievalScope` | Task result: `Conversation` | Omit the scope to search the whole knowledge base. |
 | `get_conversation(id)` | Conversation ID | `Conversation` handle | Opens or reuses persistent storage lazily. |
 | `get_conversation_details(id)` | Conversation ID | Metadata object | No mutation. |
-| `list_conversations()` | None | All metadata records | No mutation. |
-| `list_conversations_page(limit, after_conversation_id=None)` | Positive size and optional cursor | One metadata page | Use the final ID as the next cursor. |
+| `list_conversations()` | None | All metadata records | Most recently edited first. |
+| `list_conversations_page(limit, after_conversation_id=None, order=SortOrder.DESC)` | Positive size, optional cursor and direction | One metadata page | Sorted by last edit. Use the final ID as the next cursor. |
 | `update_conversation(id, title=None, pinned=None)` | One or both mutable fields | Task result: updated `Conversation` | A manual title sets `is_titled=true`; call `.to_dict()` for metadata. Supplying neither field is a no-op. |
 | `rename_conversation(id, title)` | New title | Task result: updated `Conversation` | Marks the conversation titled. |
 | `set_conversation_pinned(id, pinned)` | `True` to pin or `False` to unpin | Task result: updated `Conversation` | Updates the pin state. |
+| `mark_conversation_edited(id)` | Conversation ID | Task result: updated `Conversation` | Stores the current UTC time as `last_edited`. |
 | `delete_conversation(id)` | Conversation ID | Task result on completion | Closes resources and removes persistent data. |
 | `get_conversation_messages(id)` | Conversation ID | Complete canonical `ChatMessage` list | Never returns compacted-only model context. |
 | `get_conversation_messages_page(id, limit, after_message_id=0)` | Conversation, positive size, numeric cursor | Durable message records | Suitable for UI history pagination. |
@@ -3120,7 +3131,8 @@ Do not pass the process-wide launch token directly to an untrusted browser.
 Paginated lists accept `order=asc` or `order=desc` with `limit`. Messages,
 activities, and document sections default to ascending ID or index. Files
 default to insertion order, and knowledges default to alphabetical order.
-Conversations, operations, and tasks default to newest first by creation time.
+Conversations default to most recently edited first. Operations and tasks
+default to newest first by creation time.
 
 For a chat panel, request `/api/v1/conversations/{id}/messages?order=desc&limit=30`
 to load recent messages first. Pass the response's `next_cursor` as
@@ -3275,13 +3287,14 @@ session when a turn or manual action is submitted.
 
 | Request | Success | Meaning |
 | --- | --- | --- |
-| `curl -i -H "Authorization: Bearer $RAVEN_TOKEN" "$RAVEN_URL/api/v1/conversations?limit=10"` | `200 {"items":[],"next_cursor":null}` if none exist | Newest-first metadata; optional `after_conversation_id=<id>`. |
-| `curl -i -X POST -H "Authorization: Bearer $RAVEN_TOKEN" -H 'Content-Type: application/json' -d '{"scope":{"selections":[{"knowledge_name":"engineering"}]}}' "$RAVEN_URL/api/v1/conversations"` | `201` metadata with `schema_version`, `conversation_id`, `scope`, `title`, `is_titled`, `pinned`, and `created_at` | Search all files in `engineering`. Use `{}` for the whole knowledge base. |
+| `curl -i -H "Authorization: Bearer $RAVEN_TOKEN" "$RAVEN_URL/api/v1/conversations?limit=10"` | `200 {"items":[],"next_cursor":null}` if none exist | Most recently edited first. Pass `after_conversation_id=<id>` for the next page. |
+| `curl -i -X POST -H "Authorization: Bearer $RAVEN_TOKEN" -H 'Content-Type: application/json' -d '{"scope":{"selections":[{"knowledge_name":"engineering"}]}}' "$RAVEN_URL/api/v1/conversations"` | `201` metadata with `schema_version`, `conversation_id`, `scope`, `title`, `is_titled`, `pinned`, `created_at`, and `last_edited` | Search all files in `engineering`. Use `{}` for the whole knowledge base. |
 | `curl -i -H "Authorization: Bearer $RAVEN_TOKEN" "$RAVEN_URL/api/v1/conversations/c36c45ac5575"` | `200` full conversation metadata | Reload a conversation. |
 | `curl -i -H "Authorization: Bearer $RAVEN_TOKEN" "$RAVEN_URL/api/v1/conversations/c36c45ac5575/scope"` | `200 {"selections":[{"knowledge_name":"engineering"}]}` | Read the saved `RetrievalScope`. File selections preserve their supplied `file_id` and `file_name` fields. |
 | `curl -i -X PATCH -H "Authorization: Bearer $RAVEN_TOKEN" -H 'Content-Type: application/json' -d '{"title":"Thermal design","pinned":true}' "$RAVEN_URL/api/v1/conversations/c36c45ac5575"` | `200` updated metadata | Supply `title`, `pinned`, or both; scope cannot be changed. |
 | `curl -i -X PATCH -H "Authorization: Bearer $RAVEN_TOKEN" -H 'Content-Type: application/json' -d '{"title":"Thermal design"}' "$RAVEN_URL/api/v1/conversations/c36c45ac5575/title"` | `200` updated metadata | Set a title and mark the conversation titled. |
 | `curl -i -X PATCH -H "Authorization: Bearer $RAVEN_TOKEN" -H 'Content-Type: application/json' -d '{"pinned":false}' "$RAVEN_URL/api/v1/conversations/c36c45ac5575/pinned"` | `200` updated metadata | Send `true` to pin or `false` to unpin. |
+| `curl -i -X PATCH -H "Authorization: Bearer $RAVEN_TOKEN" "$RAVEN_URL/api/v1/conversations/c36c45ac5575/mark-edited"` | `200` updated metadata | Record the current UTC time as `last_edited`. Send an empty request body. |
 | `curl -i -X DELETE -H "Authorization: Bearer $RAVEN_TOKEN" "$RAVEN_URL/api/v1/conversations/c36c45ac5575"` | `202` operation reference | Delete conversation data; back up first if needed. |
 | `curl -i -H "Authorization: Bearer $RAVEN_TOKEN" "$RAVEN_URL/api/v1/conversations/c36c45ac5575/messages?limit=10&after_message_id=0"` | `200 {"items":[],"next_cursor":null}` if empty | Canonical, uncompacted transcript. Messages include role, content, turn/order, tool calls, and tool-call identifiers. |
 | `curl -i -H "Authorization: Bearer $RAVEN_TOKEN" "$RAVEN_URL/api/v1/conversations/c36c45ac5575/turns/c4d242e9-f6e9-4a84-8cdc-e7bf5c8a3021"` | `200` turn with `turn_id`, `operation_id`, `user_query`, `result`, `memory_indexed`, `committed_at` | Load a durable turn. Result includes thinking, response, evidence, tool calls, and reconstructed sources. |

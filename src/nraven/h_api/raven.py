@@ -1714,6 +1714,20 @@ class Raven:
         )
 
 
+    async def mark_conversation_edited(
+        self,
+        conversation_id: str,
+        *,
+        operation: Operation | None = None,
+    ) -> OperationTask:
+        """Record the current UTC time as the conversation's last edit."""
+        return await self.conversation_manager.update(
+            conversation_id,
+            mark_edited=True,
+            operation=operation,
+        )
+
+
     async def delete_conversation(
         self,
         conversation_id: str,

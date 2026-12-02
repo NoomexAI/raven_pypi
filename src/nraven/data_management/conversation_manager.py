@@ -66,7 +66,7 @@ MEMORY_SUMMARY_PROMPT = (
     "Distinguish user statements from assistant claims. Omit routine greetings, "
     "reasoning traces, and redundant wording. Do not invent or infer missing facts."
 )
-PERSISTENCE_VERSION = 2
+PERSISTENCE_VERSION = 3
 PREFERENCE_SCHEMA_VERSION = 1
 MEMORY_COLLECTION = "messages"
 MEMORY_VECTOR_NAME = "text-dense"
@@ -546,6 +546,7 @@ class Conversation:
         self.is_titled = False
         self.pinned = False
         self.created_at: datetime | None = None
+        self.last_edited: datetime | None = None
 
         self.metadata_path = self.dir_path / "metadata.json"
         self.messages_path = self.dir_path / "messages.sqlite3"
@@ -668,6 +669,7 @@ class Conversation:
         is_titled: bool,
         pinned: bool,
         created_at: datetime,
+        last_edited: datetime,
     ) -> None:
         """Initialize metadata when creating or loading a conversation."""
         self.conversation_id = conversation_id
@@ -676,6 +678,7 @@ class Conversation:
         self.is_titled = is_titled
         self.pinned = pinned
         self.created_at = created_at
+        self.last_edited = last_edited.astimezone(timezone.utc)
 
 
     @property
@@ -1630,6 +1633,7 @@ class Conversation:
         *,
         title: str | None = None,
         pinned: bool | None = None,
+        mark_edited: bool = False,
         operation: Operation | None = None,
     ) -> OperationTask:
         active_operation = operation or await self._operation_manager.create(
@@ -1641,6 +1645,7 @@ class Conversation:
                 lambda: self._update(
                     title=title,
                     pinned=pinned,
+                    mark_edited=mark_edited,
                     operation=active_operation,
                 )
             ),
@@ -1652,11 +1657,12 @@ class Conversation:
         *,
         title: str | None = None,
         pinned: bool | None = None,
+        mark_edited: bool = False,
         operation: Operation,
         only_if_untitled: bool = False,
     ) -> "Conversation":
         """Update and persist mutable conversation metadata."""
-        if title is None and pinned is None:
+        if title is None and pinned is None and not mark_edited:
             return self
         if title is not None:
             title = self._validate_title(title)
@@ -1672,11 +1678,14 @@ class Conversation:
                 previous_title = self.title
                 previous_is_titled = self.is_titled
                 previous_pinned = self.pinned
+                previous_last_edited = self.last_edited
                 if title is not None:
                     self.title = title
                     self.is_titled = True
                 if pinned is not None:
                     self.pinned = pinned
+                if mark_edited:
+                    self.last_edited = datetime.now(timezone.utc)
 
                 try:
                     await run_in_thread(self.write_metadata)
@@ -1684,6 +1693,7 @@ class Conversation:
                     self.title = previous_title
                     self.is_titled = previous_is_titled
                     self.pinned = previous_pinned
+                    self.last_edited = previous_last_edited
                     await self._emit(
                         operation,
                         EventType.CONVERSATION_UPDATE_FAILED,
@@ -1781,7 +1791,7 @@ class Conversation:
 
     def to_dict(self) -> dict[str, Any]:
         """Return the stable public metadata representation."""
-        if self.created_at is None:
+        if self.created_at is None or self.last_edited is None:
             raise RavenError(
                 ErrorCode.INVALID_METADATA,
                 "Conversation metadata has not been initialized.",
@@ -1794,6 +1804,7 @@ class Conversation:
             "is_titled": self.is_titled,
             "pinned": self.pinned,
             "created_at": self.created_at.isoformat(),
+            "last_edited": self.last_edited.isoformat(),
         }
 
 
@@ -2129,6 +2140,28 @@ class Conversation:
             await operation.publish(Event(type=event_type, data=data))
 
 
+    @staticmethod
+    def _parse_metadata_timestamp(field: str, value: object) -> datetime:
+        if not isinstance(value, str):
+            raise RavenError(
+                ErrorCode.INVALID_METADATA,
+                f"Conversation metadata contains an invalid {field} value.",
+            )
+        try:
+            timestamp = datetime.fromisoformat(value)
+        except ValueError as exc:
+            raise RavenError(
+                ErrorCode.INVALID_METADATA,
+                f"Conversation metadata contains an invalid {field} value.",
+            ) from exc
+        if timestamp.tzinfo is None:
+            raise RavenError(
+                ErrorCode.INVALID_METADATA,
+                f"Conversation metadata contains a timezone-naive {field} value.",
+            )
+        return timestamp
+
+
     @classmethod
     def from_dir(
         cls,
@@ -2183,6 +2216,7 @@ class Conversation:
             "is_titled",
             "pinned",
             "created_at",
+            "last_edited",
         }
         if set(data) != expected_fields:
             raise RavenError(
@@ -2204,25 +2238,8 @@ class Conversation:
                 f"Conversation metadata ID does not match directory '{directory.name}'.",
             )
 
-        created_at = data["created_at"]
-        if not isinstance(created_at, str):
-            raise RavenError(
-                ErrorCode.INVALID_METADATA,
-                "Conversation metadata contains an invalid created_at value.",
-            )
-        try:
-            parsed_created_at = datetime.fromisoformat(created_at)
-        except ValueError as exc:
-            raise RavenError(
-                ErrorCode.INVALID_METADATA,
-                "Conversation metadata contains an invalid created_at value.",
-            ) from exc
-
-        if parsed_created_at.tzinfo is None:
-            raise RavenError(
-                ErrorCode.INVALID_METADATA,
-                "Conversation metadata contains a timezone-naive created_at value.",
-            )
+        created_at = cls._parse_metadata_timestamp("created_at", data["created_at"])
+        last_edited = cls._parse_metadata_timestamp("last_edited", data["last_edited"])
 
         title = data.get("title")
         if not isinstance(title, str) or not title.strip():
@@ -2265,7 +2282,8 @@ class Conversation:
             title=title,
             is_titled=is_titled,
             pinned=pinned,
-            created_at=parsed_created_at,
+            created_at=created_at,
+            last_edited=last_edited,
         )
         return conversation
 
@@ -2439,13 +2457,15 @@ class ConversationManager:
                     before_open=self._before_conversation_open,
                     after_open=self._after_conversation_open,
                 )
+                created_at = datetime.now(timezone.utc)
                 conversation._set_metadata(
                     conversation_id=conversation_id,
                     scope=scope,
                     title=DEFAULT_TITLE,
                     is_titled=False,
                     pinned=False,
-                    created_at=datetime.now(timezone.utc),
+                    created_at=created_at,
+                    last_edited=created_at,
                 )
                 await asyncio.to_thread(conversation.write_metadata)
                 self._conversations[conversation_id] = conversation
@@ -2500,12 +2520,8 @@ class ConversationManager:
 
 
     def list(self) -> list[dict[str, Any]]:
-        """Return metadata for all opened conversations."""
-        self._ensure_started()
-        return [
-            conversation.to_dict()
-            for conversation in self._conversations.values()
-        ]
+        """Return conversation metadata in descending last-edited order."""
+        return self.list_page(limit=len(self._conversations))
 
 
     def list_page(
@@ -2515,11 +2531,11 @@ class ConversationManager:
         *,
         order: SortOrder = SortOrder.DESC,
     ) -> list[dict[str, Any]]:
-        """Return ordered metadata with a stable conversation cursor."""
+        """Return metadata ordered by last edit, with conversation ID as a tie-breaker."""
         self._ensure_started()
         records = sorted(
             (conversation.to_dict() for conversation in self._conversations.values()),
-            key=lambda item: (item["created_at"], item["conversation_id"]),
+            key=lambda item: (item["last_edited"], item["conversation_id"]),
             reverse=SortOrder(order) is SortOrder.DESC,
         )
         start = 0
@@ -2546,6 +2562,7 @@ class ConversationManager:
         *,
         title: str | None = None,
         pinned: bool | None = None,
+        mark_edited: bool = False,
         operation: Operation | None = None,
     ) -> OperationTask:
         active_operation = operation or await self._operation_manager.create(
@@ -2557,6 +2574,7 @@ class ConversationManager:
                 conversation_id,
                 title=title,
                 pinned=pinned,
+                mark_edited=mark_edited,
                 operation=active_operation,
             ),
         )
@@ -2568,6 +2586,7 @@ class ConversationManager:
         *,
         title: str | None = None,
         pinned: bool | None = None,
+        mark_edited: bool = False,
         operation: Operation,
     ) -> Conversation:
         """Update mutable conversation metadata."""
@@ -2575,6 +2594,7 @@ class ConversationManager:
         update_task = await conversation.update(
             title=title,
             pinned=pinned,
+            mark_edited=mark_edited,
             operation=operation,
         )
         return await update_task.result()
